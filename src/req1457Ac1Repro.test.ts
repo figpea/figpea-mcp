@@ -46,9 +46,28 @@ import { requireBuiltCli } from './testSupport/requireBuiltCli.test-helper';
  * directory named `dist` is also load-bearing for the REQ — production
  * `__dirname` IS `<pkg>/dist`, and the covered build set is derived from it.
  *
+ * ── WHY STARTUP RETRIES ON A FRESH COPY ─────────────────────────────────────
+ * The scratch copy is taken from the repo's `dist/` while the suite runs, and
+ * one other suite rebuilds that directory in place mid-run
+ * (`packedArtifact.test.ts`: `npm run build` in `beforeAll`, plus `npm publish
+ * --dry-run` → `prepublishOnly` → a second build). `tsc` emits one file at a
+ * time with a non-atomic truncate-then-write, so a copy landing mid-emit can
+ * grab a torn `mcpServer.js` — empty at the truncate instant, which parses
+ * fine but exports nothing. That child crashes at startup with
+ * `createMcpServer is not a function`, surfacing here as `Connection closed`
+ * on the first call. Which of the three copies loses the lottery varies by
+ * run (solo runs never see it; the full parallel suite does), so startup —
+ * copy, spawn, connect, first `status` — retries on a FRESH copy, bounded at
+ * three attempts. A genuinely broken build fails all three identically and
+ * still goes red; nothing past the first `status` ever retries, so no
+ * assertion below can be soothed by a second chance.
+ *
  * REQ-1443: `requireBuiltCli()` is called inside each test body, before the
  * transport, so a missing build fails by name instead of surfacing as
  * `MCP error -32000: Connection closed` and being read as a product failure.
+ * That guard (`req1443SpawnWiring.test.ts`) reads this file textually — a
+ * spawn and its guard must sit lexically inside the same `it(` body — so the
+ * retry loop is written out per test rather than hidden in a shared helper.
  * This suite is registered in `req1443SpawnWiring.test.ts`'s `SPAWNING_SUITES`
  * so that guard governs this spawn site too.
  */
@@ -86,6 +105,14 @@ async function stopChild(transport: StdioClientTransport, client: Client): Promi
   await transport.close().catch(() => {});
 }
 
+/**
+ * How many scratch copies a test's startup may take before the failure is
+ * believed. One is the common case; three bounds a genuinely broken build at
+ * ~3x cost while making three consecutive torn copies (each a millisecond
+ * race inside a seconds-long emit) vanishingly unlikely.
+ */
+const START_ATTEMPTS = 3;
+
 afterAll(() => {
   for (const root of scratchRoots) {
     fs.rmSync(root, { recursive: true, force: true });
@@ -95,25 +122,39 @@ afterAll(() => {
 
 describe('REQ-1457 AC-1 — status names the build that answered, after dist changes underneath the process', () => {
   it('step 1-2: the process starts, reports its own identity, and is a real PID with a start time', async () => {
+    // Startup — copy, spawn, connect, first `status` — retries on a FRESH
+    // copy when the child never becomes usable (see the header: a copy taken
+    // mid-emit is torn, and a torn copy stays torn). Everything after the
+    // first `status` is single-shot.
     requireBuiltCli(CLI_ENTRY);
-    const { dist } = scratchBuild();
-
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [path.join(dist, path.basename(CLI_ENTRY))],
-      env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
-    });
-    const client = new Client({ name: 'req-1457-repro-identity', version: '0.0.0' });
+    let dist!: string;
+    let transport!: StdioClientTransport;
+    let client!: Client;
+    let s: any;
+    for (let attempt = 1; ; attempt++) {
+      ({ dist } = scratchBuild());
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.join(dist, path.basename(CLI_ENTRY))],
+        env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
+      });
+      client = new Client({ name: 'req-1457-repro-identity', version: '0.0.0' });
+      try {
+        await client.connect(transport, { timeout: 15_000 });
+        s = await statusOf(client);
+        break;
+      } catch (err) {
+        await stopChild(transport, client);
+        if (attempt >= START_ATTEMPTS) throw err;
+      }
+    }
 
     try {
-      await client.connect(transport, { timeout: 15_000 });
-
       // Step 2, literally: the repro is only meaningful if there IS a process
       // to be stale, so the suite proves it has one and that `status` can say
       // when it loaded its build.
       expect(typeof transport.pid, 'a real OS process answered (step 1: a process exists)').toBe('number');
 
-      const s = await statusOf(client);
       expect(typeof s.build, 'the payload describes the build that answered (step 4)').toBe('object');
       expect(s.build.servedAt, 'and dates the moment this process loaded it').toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(
@@ -126,20 +167,32 @@ describe('REQ-1457 AC-1 — status names the build that answered, after dist cha
   }, 30_000);
 
   it('step 3a: replacing dist/cli.js with a newer build changes what the SAME process answers', async () => {
+    // Same startup retry as step 1-2: a torn copy fails here, before the
+    // test's own mutation, and must be recopied rather than respawned.
     requireBuiltCli(CLI_ENTRY);
-    const { dist } = scratchBuild();
-
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [path.join(dist, path.basename(CLI_ENTRY))],
-      env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
-    });
-    const client = new Client({ name: 'req-1457-repro-swap', version: '0.0.0' });
+    let dist!: string;
+    let transport!: StdioClientTransport;
+    let client!: Client;
+    let before: any;
+    for (let attempt = 1; ; attempt++) {
+      ({ dist } = scratchBuild());
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.join(dist, path.basename(CLI_ENTRY))],
+        env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
+      });
+      client = new Client({ name: 'req-1457-repro-swap', version: '0.0.0' });
+      try {
+        await client.connect(transport, { timeout: 15_000 });
+        before = await statusOf(client);
+        break;
+      } catch (err) {
+        await stopChild(transport, client);
+        if (attempt >= START_ATTEMPTS) throw err;
+      }
+    }
 
     try {
-      await client.connect(transport, { timeout: 15_000 });
-      const before = await statusOf(client);
-
       // Step 3a, on the SCRATCH copy — the running process is never stopped.
       const cliFile = path.join(dist, 'cli.js');
       const beforeBytes = fs.readFileSync(cliFile);
@@ -164,20 +217,32 @@ describe('REQ-1457 AC-1 — status names the build that answered, after dist cha
   }, 30_000);
 
   it('step 3b: merely TOUCHING dist/mcpServer.js also changes what the SAME process answers', async () => {
+    // Same startup retry as step 1-2: a torn copy fails here, before the
+    // test's own touch, and must be recopied rather than respawned.
     requireBuiltCli(CLI_ENTRY);
-    const { dist } = scratchBuild();
-
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [path.join(dist, path.basename(CLI_ENTRY))],
-      env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
-    });
-    const client = new Client({ name: 'req-1457-repro-touch', version: '0.0.0' });
+    let dist!: string;
+    let transport!: StdioClientTransport;
+    let client!: Client;
+    let before: any;
+    for (let attempt = 1; ; attempt++) {
+      ({ dist } = scratchBuild());
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.join(dist, path.basename(CLI_ENTRY))],
+        env: { ...process.env, FIGPEA_DISABLE_CONTRACT_FETCH: '1' },
+      });
+      client = new Client({ name: 'req-1457-repro-touch', version: '0.0.0' });
+      try {
+        await client.connect(transport, { timeout: 15_000 });
+        before = await statusOf(client);
+        break;
+      } catch (err) {
+        await stopChild(transport, client);
+        if (attempt >= START_ATTEMPTS) throw err;
+      }
+    }
 
     try {
-      await client.connect(transport, { timeout: 15_000 });
-      const before = await statusOf(client);
-
       // Step 3b, the parenthetical variant. Content is untouched — only the
       // mtime moves — which is precisely the case an implementation that
       // fingerprinted one file, or compared content only, would report as
