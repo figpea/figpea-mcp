@@ -762,11 +762,11 @@ Build before you test — this package's tests run against the **built** server,
 
 ```bash
 npm install
-npm run build   # required first — see below
+npm run build   # also run automatically by `npm test` (its pretest hook)
 npm test
 ```
 
-Three suites (`src/cli.test.ts`, `src/req1035.test.ts`, `src/skillProvenance.test.ts`) spawn `dist/cli.js` as a real child process over stdio, the same way an agent runs it, so they exercise the actual published entry point rather than importing it. `dist/` is a build artifact and is not in a fresh clone, which means those tests need `npm run build` to have run first. On a cold checkout they fail and say so, naming the missing `dist/cli.js` and this remedy — they are not a green suite over untested code.
+Three suites (`src/cli.test.ts`, `src/req1035.test.ts`, `src/skillProvenance.test.ts`) spawn `dist/cli.js` as a real child process over stdio, the same way an agent runs it, so they exercise the actual published entry point rather than importing it. `dist/` is a build artifact and is not in a fresh clone, so it has to be current before those tests run — which is why `npm test` rebuilds it first, and why a `dist/` left over from before your `src/` edit can never be the code under test. Running Vitest directly (`npx vitest run`) skips that hook: on a cold checkout those three suites then fail, naming the missing `dist/cli.js` and the `npm run build` remedy — they are not a green suite over untested code.
 
 The remaining suites exercise the server in-process and do not need a build.
 
