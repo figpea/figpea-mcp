@@ -1,0 +1,168 @@
+{
+  "capturedFrom": "the v3 worktree's generated static/agent/contract.json (buildContractArtifact) at surfaceVersion 6.8.0 \u2014 a real capture, never a hand-written mock, the contract-1.8.0.json precedent",
+  "contractVersion": "6.8.0",
+  "panel": {
+    "open": {
+      "doc": "Opens a panel window and answers its id. `content` is one of TWO forms that can cross the bridge: {kind:'declarative', fields:[\u2026]} \u2014 the editor draws the four field kinds (text, range, segmented, caption) in its own theme \u2014 or {kind:'document', html:'\u2026'} \u2014 your own page, rendered in a sandboxed frame with an opaque origin (no access to the editor's DOM, storage, cookies, session, agent API or bridge; no network; see figpea.panel's sandbox rules). The third in-editor form (a render function) cannot be serialised and is refused as `unsupported-content-form`. `icon` is a NAME from the editor's own icon set (figpea.panel.list on an open window reports the source it resolved to) \u2014 markup is refused as `invalid-icon`, with the icon named. Refusals open nothing: `duplicate-id` (a live id), `panel-limit` (eight at once; the result carries `limit` and `open`), `invalid-field` (unknown kind, duplicate field id or a bad value shape \u2014 the message names the field), `unsupported-content-form`, `invalid-icon`, and `arg_size_exceeded` when the serialised call passes the published argument cap. FREE \u2014 no entitlement gating.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "title": {
+          "type": "string",
+          "required": true
+        },
+        "content": {
+          "type": "object",
+          "required": true
+        },
+        "icon": {
+          "type": "string",
+          "required": false
+        },
+        "resizable": {
+          "type": "boolean",
+          "required": false
+        },
+        "size": {
+          "type": "object",
+          "required": false
+        },
+        "position": {
+          "type": "object",
+          "required": false
+        }
+      },
+      "result": "{ id: string }"
+    },
+    "update": {
+      "doc": "Changes an open window in place: its `title`, whether it is `resizable`, and its `content`. The window KEEPS ITS IDENTITY \u2014 rect, stacking, collapsed state and the rendered subtree survive, so a field the user is typing in is not remounted and keeps its caret. A supplied `content` REPLACES the previous content wholesale (a new document replaces the old one, and the superseded interface stops receiving `send`); the ONE patchable substructure is a declarative field's value. THE WINDOW OWNS THE VALUE WHILE YOU DRAG: a `seq` you pass is a sequence number, i.e. a claim, and it applies to a given field only if that sequence number is NEWER than the sequence number of that field's latest input the editor emitted to you Every OTHER field in the same call applies regardless \u2014 the gate is per field, never per call. Omit `seq` and every field applies. An unknown id answers `panel-not-found`. FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "seq": {
+          "type": "number",
+          "required": false
+        },
+        "title": {
+          "type": "string",
+          "required": false
+        },
+        "resizable": {
+          "type": "boolean",
+          "required": false
+        },
+        "content": {
+          "type": "object",
+          "required": false
+        }
+      },
+      "result": "void"
+    },
+    "list": {
+      "doc": "Returns every open window \u2014 id, title, rect, active, collapsed, resizable, contentForm ('declarative' | 'document'), fieldValues (the authoritative value per declarative field id) \u2014 plus `mode` ('window' | 'sheet'). This is the re-attach call: after a reconnect, the payload is everything you need to address the same windows with update/move/resize/close, with no reopen and no duplicate. Geometry is remembered across reloads (it is stored locally, per window id); the WINDOW itself is not resurrected \u2014 after a reload `list` is empty. FREE.",
+      "result": "{ windows: PanelWindowInfo[]; mode: 'window' | 'sheet' }"
+    },
+    "move": {
+      "doc": "Moves a window to a screen position. The container's containment applies unchanged: at least 48 px of the title bar stays on screen horizontally and the header stays inside vertically. Answers `panel-not-found` for an unknown id. Reports a `geometry` event with actor 'session'. FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "x": {
+          "type": "number",
+          "required": true
+        },
+        "y": {
+          "type": "number",
+          "required": true
+        }
+      },
+      "result": "void"
+    },
+    "resize": {
+      "doc": "Resizes a window. The container's clamps apply unchanged: a 240x160 floor and a 90%/80% viewport ceiling. A panel opened with resizable:false answers `non-resizable` and keeps its rect; an unknown id answers `panel-not-found`. NO-OP IN SHEET MODE (a viewport under 768 px): the call answers ok and changes nothing, because a sheet's height is its own content's. Reports a `geometry` event with actor 'session'. FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "w": {
+          "type": "number",
+          "required": true
+        },
+        "h": {
+          "type": "number",
+          "required": true
+        }
+      },
+      "result": "void"
+    },
+    "collapse": {
+      "doc": "Collapses or expands a window (toggle when `collapsed` is omitted). NO-OP IN SHEET MODE: there is no collapse control on a sheet, so the call answers ok and changes nothing \u2014 a documented no-op, never an error. An unknown id answers `panel-not-found`. FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "collapsed": {
+          "type": "boolean",
+          "required": false
+        }
+      },
+      "result": "void"
+    },
+    "events": {
+      "doc": "Drains the panel event channel. Answers `{ seq, events, dropped }`: `seq` is the newest sequence number, `events` are the events AFTER `since` (omit `since` for everything retained), and `dropped` counts events evicted from the fixed-size buffer before the retained tail \u2014 so a client that fell behind learns how many it lost instead of losing them silently. Idempotent for the same `since` (the same batch comes back), and `events({since: seq})` answers an empty batch. Sequence numbers are strictly increasing across windows opening, moving, closing and being replaced. THE CHANNEL IS PULL-BASED: it needs no notification support, survives a reconnect, and the cursor is the only state. Event kinds: `input` (the user moved a declarative field \u2014 the value you receive is the FINAL value of that gesture, one event per window+field, not one per frame), `message` (your interface posted to `parent` \u2014 payload unaltered and never coalesced, in order), `geometry` (rect plus actor 'user'|'session', so your own move()/resize() is distinguishable from the user's drag), and `closed` (windowId plus cause 'user'|'session'|'replaced'). FREE.",
+      "params": {
+        "since": {
+          "type": "number",
+          "required": false
+        }
+      },
+      "result": "{ seq: number; events: PanelEvent[]; dropped: number }"
+    },
+    "send": {
+      "doc": "Posts a payload into the session's own interface for a document-form panel, delivered to the frame's `message` listener as the message data. A send issued before the interface has loaded is QUEUED and delivered on load, in order \u2014 never dropped and never an error. `payload` is a JSON object; it reaches the page unaltered. An unknown id answers `panel-not-found`. A declaration-form panel has no message listener, so nothing receives it; FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "payload": {
+          "type": "object",
+          "required": true
+        }
+      },
+      "result": "void"
+    },
+    "close": {
+      "doc": "Closes one window, reporting the cause 'session' on the channel so it is never confused with the user's own dismissal ('user') or a sheet replacement ('replaced'). An unknown id answers `panel-not-found`. Runs the caller's dispose exactly once. FREE.",
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "result": "void"
+    },
+    "closeAll": {
+      "doc": "Closes every open window and answers the ids it closed, reporting one `closed` event per window with cause 'session'. FREE.",
+      "result": "{ closed: string[] }"
+    }
+  },
+  "errorCodesPanel": {
+    "arg_size_exceeded": "The serialized argument size exceeds this tool's per-call character limit (read the live value at describe().limits.argsChars) \u2014 nothing was applied and there is no partial result. Split the call into smaller ones, at most ~14,000 characters each",
+    "duplicate-id": "figpea.panel.open: a window with that id is already open \u2014 close it first, or pick another id",
+    "panel-limit": "figpea.panel.open: eight windows are already open, the container's documented limit \u2014 close one first. The result carries `limit` and `open`",
+    "panel-not-found": "No window with that id is open \u2014 figpea.panel.list() reports the live ids",
+    "non-resizable": "figpea.panel.resize: the window was opened with resizable:false, so it has no resize handles and its rect is unchanged",
+    "invalid-field": "figpea.panel.open/update: a declarative field is malformed \u2014 an unknown kind, a duplicate field id, or a value of the wrong shape. The message names the field",
+    "unsupported-content-form": "figpea.panel.open/update: content.kind is not a form the bridge can carry. A render function cannot be serialised; use {kind:\"declarative\"} or {kind:\"document\"}",
+    "invalid-icon": "figpea.panel.open: `icon` is not a name from the editor's own icon set, or looks like markup \u2014 markup is never accepted at this parameter. The message names the icon"
+  }
+}

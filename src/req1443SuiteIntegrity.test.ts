@@ -100,6 +100,11 @@ const BASELINE_TEST_FILES = [
   // or skipping the suite, is the thing AC-3 forbids. Measured at this tip:
   // 3 declarations, 0 skip/only constructs, so it changes no other pin here.
   'req1432-tool-description.test.ts',
+  // REQ-1903's suite, added to this baseline by the same rule the note above
+  // states: a new suite must EXTEND the baseline, never bypass it. Measured at
+  // this tip: 5 declarations, 0 skip/only constructs, so it changes no other
+  // pin here.
+  'req1903Contract.test.ts',
   'req1443BuildGuard.test.ts',
   'req1443SpawnWiring.test.ts',
   'req1443SuiteIntegrity.test.ts',
